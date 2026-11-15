@@ -1164,7 +1164,14 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         regs[0] = (uint64_t)r; return 1;
     }
     case 0x18: {  // WaitSynchronization(→w1 index; x1 handle array, w2 count, x3 timeout)
-        thr_t *t = cur(); const uint32_t *hs = (const uint32_t *)regs[1]; int n = (int)regs[2]; int64_t ns = poll_wait_begin((int64_t)regs[3]);
+        thr_t *t = cur(); const uint32_t *hs = (const uint32_t *)regs[1]; int n = (int)regs[2];
+        // DM_WAIT0_INFINITE: a zero timeout blocks instead of returning at once. SDK wrappers that pass a TimeSpan of 0 meant "wait for
+        // ever" (nn::os::TimedWaitLightEvent with 0); read as a poll, an engine's update loop spins a core and can wedge the game.
+        // Off by default: TryWaitSynchronization is the same SVC with 0 and must stay a poll.
+        static int w0 = -1; if (w0 < 0) w0 = getenv("DM_WAIT0_INFINITE") ? 1 : 0;
+        int64_t ns0 = (int64_t)regs[3];
+        if (ns0 == 0 && w0) regs[3] = (uint64_t)-1;   // the SVC sees the no-timeout form
+        int64_t ns = poll_wait_begin((int64_t)regs[3]);
         int64_t deadline = ns > 0 ? (dm_detclock_enabled() ? (int64_t)guest_ns() : now_mono_ns()) + ns : 0;
         pthread_mutex_lock(&G);
         int64_t r; int idx = -1;
